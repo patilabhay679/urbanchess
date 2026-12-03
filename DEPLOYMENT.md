@@ -15,7 +15,7 @@
    ```bash
    git add .
    git commit -m "Initial commit"
-   git push -u origin main
+   git push -u origin master
    ```
 
 2. **Connect to Cloudflare Pages**
@@ -25,11 +25,11 @@
    - Choose "Connect to Git"
    - Select your repository
 
-3. **Configure Build Settings**
+   3. **Configure Build Settings**
    ```
    Framework preset: SvelteKit
    Build command: npm run build
-   Build output directory: .svelte-kit/output
+   Build output directory: .svelte-kit/cloudflare
    ```
 
 4. **Environment Variables** (if needed)
@@ -112,7 +112,7 @@ For Google AdSense (after approval):
 # Make changes
 git add .
 git commit -m "Update description"
-git push origin main
+git push origin master
 
 # Cloudflare automatically deploys
 ```
