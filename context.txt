@@ -1,0 +1,1948 @@
+# Urban Chess - AGENTS.md
+
+## Project Overview
+
+SvelteKit 5 chess game with Stockfish 19 WASM engine and 3-column layout with ad spaces.
+
+**Stack:** SvelteKit 5, chess.js, Stockfish 19 lite-single WASM, Playwright tests.
+
+---
+
+## Current Layout (3-column)
+
+```
+┌──────────────────┬─────────────┬──────────┐
+│   Ad Space (L)   │   Board     │ Ad Space │
+│   160px sticky   │             │  (R)     │
+│                  │ SidePanel   │ 160px    │
+│                  │ (320px)     │ sticky   │
+└──────────────────┴─────────────┴──────────┘
+```
+
+**Breakpoints:**
+- `< 1400px`: ad columns hidden
+- `< 1000px`: vertical stack, panel max-width 420px
+
+---
+
+## SidePanel Section Order (top → bottom)
+
+1. **Nav Row** — `← Back` / `N / total` / `Next →` (hidden when `history.length <= 1`)
+2. **Side to Move** — White/Black toggle
+3. **Divider**
+4. **Piece Palette** — 7-col grid, 12 piece buttons + edit toggle + eraser
+5. **Action Buttons** — 2x2 grid: Flip Board | Undo / Clear Board | Reset
+6. **FEN String** — input + Load button + current FEN display
+7. **Divider**
+8. **Engine Room** — title + tip + candidates list (scrollable, max-height 420px)
+
+### Engine Room behavior
+- Auto-analyzes after every move, on load, on FEN load, on reset
+- **3 presets run sequentially** (Objective/Tactical/Balanced) → aggregates top 10
+- `#1 candidate` auto-previewed on board (blue from/to squares)
+- Hovering other candidates swaps preview; mouse leave → reverts to `#1`
+- Clicking a candidate **commits** the move
+- Moving cursor onto board area → clears preview entirely
+- When `editMode` is ON → analysis skips, candidates clear, Engine Room shows "Loading engine..."
+
+---
+
+## Edit Mode
+
+**Toggle button:** pencil icon in piece-palette grid (end of row 1, above eraser).
+
+- **Play mode (default):** piece buttons dimmed (0.3 opacity), edit toggle stays bright
+- **Edit mode:** all buttons active, click piece then click square to place, right-click to erase
+- Edit toggle: `border-color: #aaa; background: #3a3a3a` (always visible), active state: orange
+
+**CRITICAL RULE:** `analyzeCurrentPosition()` returns immediately when `editMode` is true. Never trigger analysis during position setup.
+
+---
+
+## Key Files
+
+| File | Purpose |
+|---|---|
+| `src/routes/+page.svelte` | 3-column layout (ad | board | panel | ad), keyboard nav |
+| `src/lib/components/ChessBoard.svelte` | 8x8 grid, drag-and-drop, piece rendering |
+| `src/lib/components/ChessPiece.svelte` | SVG pieces with color-dependent fill/stroke |
+| `src/lib/components/SidePanel.svelte` | All controls + Engine Room merged in |
+| `src/lib/components/MoveComparison.svelte` | Top-10 candidate list with eval bars, PV, tags |
+| `src/lib/engine/engineAnalyzer.ts` | MultiPV Stockfish worker, 3 presets, aggregation |
+| `src/lib/stores/gameStore.svelte.ts` | All state + methods, single source of truth |
+| `src/lib/utils/chess.ts` | chess.js wrappers, makeMove, placePiece, movePiece |
+| `test_suite/` | Playwright visual + interaction tests |
+
+---
+
+## Critical Conventions & Pitfalls
+
+### Reactivity
+- **Drag state uses non-reactive variables** (`dragFrom`, `dragColor`, etc.) with `$state` only for `ghostVisible` and `dragMovedState`. Updating `$state` on every mousemove causes hangs.
+- **Ghost position updated via direct DOM** (`ghostEl.style.left/top`), not Svelte state.
+- **`{#key piece.color + piece.type}`** on ChessPiece — forces re-creation so captures don't show wrong color.
+
+### Square coloring
+```ts
+function isLight(file: string, rank: string): boolean {
+  const fi = file.charCodeAt(0) - 97;
+  const ri = parseInt(rank);
+  return (fi + ri) % 2 === 0;  // a1 is DARK
+}
+```
+Uses file/rank strings, NOT grid indices (grid indices invert on flip).
+
+### Each blocks must have keys
+```svelte
+{#each getOrderedRanks() as rank (rank)}
+  {#each getOrderedFiles() as file (file)}
+```
+Without `(rank)` and `(file)` keys, flipping board doesn't re-render pieces correctly.
+
+### History initialization
+- `history = [startingFen]`, `historyIndex = 0` in constructor
+- Nav row shows when `history.length > 1` (i.e., at least one move played)
+
+### `placePiece` throws on duplicate kings
+- `placePiece` calls `chess.put()` which throws if two kings of same color exist
+- For edit-mode moves, use `movePiece()` (remove then put in one atomic operation)
+
+### Edit mode blocks analysis
+```ts
+async analyzeCurrentPosition() {
+  if (this.editMode) return;  // MUST be first line
+  ...
+}
+```
+
+---
+
+## Build & Test Commands
+
+```bash
+npm run dev          # Dev server at localhost:5173
+npm run build        # Production build
+npm run check        # Type checking
+npm run lint         # Prettier
+```
+
+Playwright tests in `test_suite/`:
+```bash
+cd test_suite && npx playwright test
+```
+
+---
+
+## What NOT to do
+
+- **Don't** add a depth slider — analysis is time-based (300+600+300ms), not depth-based
+- **Don't** add a "Get Top Moves" button — analysis is automatic
+- **Don't** add Player/Engine toggles — removed, no longer used
+- **Don't** use `await` on `runEngine()` or `analyzeCurrentPosition()` in event handlers — blocks UI
+- **Don't** put the edit toggle below the palette — it's inside the palette grid
+- **Don't** move action buttons below FEN String — they're above it
+- **Don't** use `$state` for drag x/y coordinates — causes re-render per pixel
+---
+## Git History
+045a4bc Add AGENTS.md with full project context for post-compaction recovery
+19a1310 Move action buttons above FEN String section, fix balanced layout
+c4d410f Merge Engine Room into SidePanel, add ad space column
+5853544 Clean up Engine Room: remove header/badge, move tip text
+a453644 Make edit toggle bright by default, no hover effect
+9c724af Make edit toggle button visually distinct in dimmed palette
+764cfb0 Fix edit toggle button opacity in dimmed palette
+c0a5189 Move Edit Position button into palette grid
+dadc74a Add Edit Position toggle — skip analysis while editing
+ff0590f Clear preview entirely when cursor enters chess board
+a32bb7e Revert hover preview when cursor enters the chess board
+36e62b1 Remove unused depth slider and Elo popup
+414969e Auto-preview #1 candidate on load and after every move
+53a9670 Fix navigation: initialize history with starting FEN, show nav after first move
+ec5f7f6 Auto-analyze: remove Get Top Moves button, analyze on every move
+522f43b Add hover preview for candidate moves in Engine Room
+f05c48e Simplify: remove Start/Stop, player toggles, auto-play. Add 'Get Top Moves' button
+177a6a0 Update SidePanel text: remove 2-second delay references, describe Engine Room behavior
+d990a8f Engine Room: automatic multi-preset analysis, manual move selection, no UI controls
+415a515 Engine Room: manual move selection from swindle candidates, remove auto-play and 2s delay
+---
+## Key File Contents
+### src/lib/stores/gameStore.svelte.ts
+import { Chess, type Square } from 'chess.js';
+import {
+  getLegalMoves,
+  makeMove,
+  getGameStatus,
+  placePiece,
+  resetBoard,
+  clearBoard,
+  setTurn,
+  type Square,
+  type Side,
+  type Color,
+  type PieceSymbol
+} from '$lib/utils/chess';
+import { analyzeCandidates, type AnalysisResult } from '$lib/engine/engineAnalyzer';
+
+let analysisSession = 0;
+
+export class GameStore {
+  fen = $state('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+  turn = $state<Side>('w');
+  selectedSquare = $state<Square | null>(null);
+  legalMoves = $state<Square[]>([]);
+  lastMove = $state<{ from: Square; to: Square } | null>(null);
+  editPiece = $state<{ color: Color; symbol: PieceSymbol } | null>(null);
+  boardFlipped = $state(false);
+  engineThinking = $state(false);
+  status = $state('White to move');
+  isCheck = $state(false);
+  isCheckmate = $state(false);
+  isDraw = $state(false);
+  editHistory = $state<string[]>([]);
+  history = $state<string[]>([]);
+  historyIndex = $state(0);
+  engineCandidates = $state<AnalysisResult | null>(null);
+  previewMove = $state<{ from: Square; to: Square } | null>(null);
+  previewFen = $state<string | null>(null);
+  autoPreviewMove = $state<string | null>(null);
+  editMode = $state(false);
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      this.history = [this.fen];
+      this.analyzeCurrentPosition();
+    }
+  }
+
+  toggleEditMode() {
+    this.editMode = !this.editMode;
+    if (this.editMode) {
+      this.engineCandidates = null;
+      this.engineThinking = false;
+      this.clearPreview();
+    } else {
+      this.analyzeCurrentPosition();
+    }
+  }
+
+  async selectSquare(square: Square) {
+    if (this.previewFen) {
+      this.clearPreview();
+    }
+
+    if (this.editMode && this.editPiece) {
+      this.editHistory = [...this.editHistory, this.fen];
+      this.fen = placePiece(this.fen, square, this.editPiece);
+      return;
+    }
+
+    if (this.selectedSquare === square) {
+      this.selectedSquare = null;
+      this.legalMoves = [];
+      return;
+    }
+
+    if (this.selectedSquare) {
+      if (this.legalMoves.includes(square)) {
+        await this.applyMove(this.selectedSquare, square);
+        this.selectedSquare = null;
+        this.legalMoves = [];
+        return;
+      }
+    }
+
+    const moves = getLegalMoves(this.fen, square);
+    if (moves.length > 0) {
+      this.selectedSquare = square;
+      this.legalMoves = moves;
+    } else {
+      this.selectedSquare = null;
+      this.legalMoves = [];
+    }
+  }
+
+  private async applyMove(from: Square, to: Square) {
+    const piece = new Chess(this.fen).get(from);
+    const promotion = piece?.type === 'p' && (to[1] === '1' || to[1] === '8') ? 'q' : undefined;
+    const result = makeMove(this.fen, from, to, promotion);
+    if (result.success) {
+      const status = getGameStatus(result.newFen);
+      this.fen = result.newFen;
+      this.turn = status.turn;
+      this.status = status.status;
+      this.isCheck = status.isCheck;
+      this.isCheckmate = status.isCheckmate;
+      this.isDraw = status.isDraw;
+      this.lastMove = { from, to };
+
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(result.newFen);
+      this.historyIndex = this.history.length - 1;
+
+      this.analyzeCurrentPosition();
+    }
+  }
+
+  async analyzeCurrentPosition() {
+    if (this.editMode) return;
+    const session = ++analysisSession;
+    this.engineThinking = true;
+    this.engineCandidates = null;
+    try {
+      const result = await analyzeCandidates(this.fen);
+      if (session === analysisSession) {
+        this.engineCandidates = result;
+        if (result.candidates.length > 0) {
+          this.applyAutoPreview(result.candidates[0].move);
+        }
+      }
+    } finally {
+      if (session === analysisSession) {
+        this.engineThinking = false;
+      }
+    }
+  }
+
+  private applyAutoPreview(uciMove: string) {
+    const from = uciMove.substring(0, 2) as Square;
+    const to = uciMove.substring(2, 4) as Square;
+    const chess = new Chess(this.fen);
+    const piece = chess.get(from);
+    if (!piece) return;
+
+    const promotion = piece.type === 'p' && (to[1] === '1' || to[1] === '8') ? 'q' : undefined;
+    const result = makeMove(this.fen, from, to, promotion);
+    if (result.success) {
+      this.autoPreviewMove = uciMove;
+      this.previewFen = this.fen;
+      this.fen = result.newFen;
+      this.previewMove = { from, to };
+    }
+  }
+
+  hoverPreviewMove(uciMove: string) {
+    const baseFen = this.previewFen ?? this.fen;
+    const from = uciMove.substring(0, 2) as Square;
+    const to = uciMove.substring(2, 4) as Square;
+    const chess = new Chess(baseFen);
+    const piece = chess.get(from);
+    if (!piece) return;
+
+    const promotion = piece.type === 'p' && (to[1] === '1' || to[1] === '8') ? 'q' : undefined;
+    const result = makeMove(baseFen, from, to, promotion);
+    if (result.success) {
+      this.previewFen = baseFen;
+      this.fen = result.newFen;
+      this.previewMove = { from, to };
+    }
+  }
+
+  revertToAutoPreview() {
+    if (this.autoPreviewMove && this.previewFen) {
+      const baseFen = this.previewFen;
+      const from = this.autoPreviewMove.substring(0, 2) as Square;
+      const to = this.autoPreviewMove.substring(2, 4) as Square;
+      const chess = new Chess(baseFen);
+      const piece = chess.get(from);
+      if (!piece) return;
+
+      const promotion = piece.type === 'p' && (to[1] === '1' || to[1] === '8') ? 'q' : undefined;
+      const result = makeMove(baseFen, from, to, promotion);
+      if (result.success) {
+        this.fen = result.newFen;
+        this.previewMove = { from, to };
+        return;
+      }
+    }
+    this.clearPreview();
+  }
+
+  clearPreview() {
+    if (this.previewFen) {
+      this.fen = this.previewFen;
+    }
+    this.previewFen = null;
+    this.previewMove = null;
+    this.autoPreviewMove = null;
+  }
+
+  async playCandidateMove(uciMove: string) {
+    this.clearPreview();
+    const from = uciMove.substring(0, 2) as Square;
+    const to = uciMove.substring(2, 4) as Square;
+    const promotion = uciMove.length > 4 ? (uciMove[4] as PieceSymbol) : undefined;
+    const result = makeMove(this.fen, from, to, promotion);
+    if (result.success) {
+      const status = getGameStatus(result.newFen);
+      this.fen = result.newFen;
+      this.turn = status.turn;
+      this.status = status.status;
+      this.isCheck = status.isCheck;
+      this.isCheckmate = status.isCheckmate;
+      this.isDraw = status.isDraw;
+      this.lastMove = { from, to };
+
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(result.newFen);
+      this.historyIndex = this.history.length - 1;
+    }
+    this.analyzeCurrentPosition();
+  }
+
+  goBack() {
+    if (this.historyIndex <= 0) return;
+    this.historyIndex--;
+    this.fen = this.history[this.historyIndex];
+    const status = getGameStatus(this.fen);
+    this.turn = status.turn;
+    this.status = status.status;
+    this.isCheck = status.isCheck;
+    this.isCheckmate = status.isCheckmate;
+    this.isDraw = status.isDraw;
+    this.selectedSquare = null;
+    this.legalMoves = [];
+    this.lastMove = this.historyIndex > 0
+      ? this.findLastMove(this.history[this.historyIndex - 1], this.fen)
+      : null;
+    this.analyzeCurrentPosition();
+  }
+
+  goForward() {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.historyIndex++;
+    this.fen = this.history[this.historyIndex];
+    const status = getGameStatus(this.fen);
+    this.turn = status.turn;
+    this.status = status.status;
+    this.isCheck = status.isCheck;
+    this.isCheckmate = status.isCheckmate;
+    this.isDraw = status.isDraw;
+    this.selectedSquare = null;
+    this.legalMoves = [];
+    if (this.historyIndex > 0) {
+      const prevFen = this.history[this.historyIndex - 1];
+      this.lastMove = this.findLastMove(prevFen, this.fen);
+    } else {
+      this.lastMove = null;
+    }
+    this.analyzeCurrentPosition();
+  }
+
+  private findLastMove(prevFen: string, newFen: string): { from: Square; to: Square } | null {
+    const prev = new Chess(prevFen);
+    for (const move of prev.moves({ verbose: true })) {
+      const test = new Chess(prevFen);
+      test.move(move);
+      if (test.fen() === newFen) {
+        return { from: move.from as Square, to: move.to as Square };
+      }
+    }
+    return null;
+  }
+
+  setTurnToMove(side: Side) {
+    const newFen = setTurn(this.fen, side);
+    this.fen = newFen;
+    this.turn = side;
+  }
+
+  flipBoard() { this.boardFlipped = !this.boardFlipped; }
+
+  resetGame() {
+    const newFen = resetBoard();
+    this.fen = newFen;
+    this.turn = 'w';
+    this.status = 'White to move';
+    this.selectedSquare = null;
+    this.legalMoves = [];
+    this.lastMove = null;
+    this.engineThinking = false;
+    this.isCheck = false;
+    this.isCheckmate = false;
+    this.isDraw = false;
+    this.engineCandidates = null;
+    this.previewFen = null;
+    this.previewMove = null;
+    this.autoPreviewMove = null;
+    this.editHistory = [];
+    this.history = [newFen];
+    this.historyIndex = 0;
+    this.analyzeCurrentPosition();
+  }
+
+  clearAllPieces() {
+    const newFen = clearBoard();
+    this.fen = newFen;
+    this.selectedSquare = null;
+    this.legalMoves = [];
+    this.lastMove = null;
+    this.editHistory = [];
+    this.analyzeCurrentPosition();
+  }
+
+  undoEdit() {
+    if (this.editHistory.length > 0) {
+      this.fen = this.editHistory[this.editHistory.length - 1];
+      this.editHistory = this.editHistory.slice(0, -1);
+    }
+  }
+
+  loadCustomFen(fen: string): boolean {
+    const chess = new Chess();
+    try {
+      chess.load(fen);
+      this.fen = fen;
+      const parts = fen.split(' ');
+      this.turn = (parts[1] || 'w') as Side;
+      this.editHistory = [];
+      const status = getGameStatus(fen);
+      this.status = status.status;
+      this.isCheck = status.isCheck;
+      this.isCheckmate = status.isCheckmate;
+      this.isDraw = status.isDraw;
+      this.analyzeCurrentPosition();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  setEditPiece(piece: { color: Color; symbol: PieceSymbol } | null) {
+    this.editPiece = piece;
+  }
+
+  clearSquare(square: Square) {
+    if (!this.editMode) return;
+    this.editHistory = [...this.editHistory, this.fen];
+    this.fen = placePiece(this.fen, square, null);
+  }
+}
+
+### src/lib/components/SidePanel.svelte
+<script lang="ts">
+  import type { GameStore } from '$lib/stores/gameStore.svelte';
+  import type { Color, PieceSymbol } from 'chess.js';
+  import ChessPiece from './ChessPiece.svelte';
+  import MoveComparison from './MoveComparison.svelte';
+
+  interface Props {
+    store: GameStore;
+  }
+
+  let { store }: Props = $props();
+
+  let fenInput = $state('');
+  let fenError = $state('');
+
+  const pieceOptions: { color: Color; symbol: PieceSymbol }[] = [
+    { color: 'w', symbol: 'k' },
+    { color: 'w', symbol: 'q' },
+    { color: 'w', symbol: 'b' },
+    { color: 'w', symbol: 'n' },
+    { color: 'w', symbol: 'r' },
+    { color: 'w', symbol: 'p' },
+    { color: 'b', symbol: 'k' },
+    { color: 'b', symbol: 'q' },
+    { color: 'b', symbol: 'b' },
+    { color: 'b', symbol: 'n' },
+    { color: 'b', symbol: 'r' },
+    { color: 'b', symbol: 'p' },
+  ];
+
+  const paletteItems = [
+    ...pieceOptions.slice(0, 6),
+    null,
+    ...pieceOptions.slice(6),
+  ];
+
+  function selectPiece(color: Color, symbol: PieceSymbol) {
+    if (store.editPiece?.color === color && store.editPiece?.symbol === symbol) {
+      store.setEditPiece(null);
+    } else {
+      store.setEditPiece({ color, symbol });
+    }
+  }
+
+  function deselectPiece() {
+    store.setEditPiece(null);
+  }
+
+  function handleLoadFen() {
+    const success = store.loadCustomFen(fenInput);
+    if (success) {
+      fenError = '';
+      fenInput = '';
+    } else {
+      fenError = 'Invalid FEN string';
+    }
+  }
+
+  function isPieceSelected(color: Color, symbol: PieceSymbol): boolean {
+    return store.editPiece?.color === color && store.editPiece?.symbol === symbol;
+  }
+</script>
+
+<div class="side-panel">
+  {#if store.history.length > 1}
+    <div class="nav-row">
+      <button class="nav-btn" onclick={() => store.goBack()} disabled={store.historyIndex <= 0}>← Back</button>
+      <span class="nav-info">{store.historyIndex + 1} / {store.history.length}</span>
+      <button class="nav-btn" onclick={() => store.goForward()} disabled={store.historyIndex >= store.history.length - 1}>Next →</button>
+    </div>
+  {/if}
+
+  <div class="section">
+    <h3>Side to Move</h3>
+    <div class="toggle-group full">
+      <button class:active={store.turn === 'w'} onclick={() => store.setTurnToMove('w')} aria-pressed={store.turn === 'w'}>White</button>
+      <button class:active={store.turn === 'b'} onclick={() => store.setTurnToMove('b')} aria-pressed={store.turn === 'b'}>Black</button>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="section">
+    <h3>Piece Palette</h3>
+    <p class="hint">Click a piece, then click a square to place. Right-click to remove.</p>
+    <div class="piece-palette" class:dimmed={!store.editMode}>
+      {#each paletteItems as piece}
+        {#if piece === null}
+          <button
+            class="piece-btn edit-toggle"
+            class:active={store.editMode}
+            onclick={() => store.toggleEditMode()}
+            title={store.editMode ? 'Exit edit mode' : 'Edit position'}
+            aria-pressed={store.editMode}
+          >
+            {#if store.editMode}
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14M12 5l7 7-7 7"/>
+              </svg>
+            {:else}
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4z"/>
+              </svg>
+            {/if}
+          </button>
+        {:else}
+          <button
+            class="piece-btn"
+            class:active={isPieceSelected(piece.color, piece.symbol)}
+            onclick={() => selectPiece(piece.color, piece.symbol)}
+            title="{piece.color === 'w' ? 'White' : 'Black'} {piece.symbol.toUpperCase()}"
+            aria-pressed={isPieceSelected(piece.color, piece.symbol)}
+            disabled={!store.editMode}
+          >
+            <ChessPiece color={piece.color} symbol={piece.symbol} />
+          </button>
+        {/if}
+      {/each}
+      <button class="piece-btn eraser" class:active={store.editPiece === null} onclick={deselectPiece} title="Deselect piece" aria-pressed={store.editPiece === null} disabled={!store.editMode}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button onclick={() => store.flipBoard()}>⟳ Flip Board</button>
+    <button onclick={() => store.undoEdit()} disabled={store.editHistory.length === 0}>↩ Undo</button>
+    <button onclick={() => store.clearAllPieces()}> Clear Board</button>
+    <button onclick={() => store.resetGame()} class="secondary"> Reset</button>
+  </div>
+
+  <div class="section">
+    <h3>FEN String</h3>
+    <div class="fen-input-row">
+      <input type="text" bind:value={fenInput} placeholder="Paste FEN here..." class:fen-error={!!fenError} aria-label="FEN string input" />
+      <button onclick={handleLoadFen}>Load</button>
+    </div>
+    {#if fenError}
+      <p class="error-msg">{fenError}</p>
+    {/if}
+    <p class="current-fen">{store.fen}</p>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="engine-section">
+    <h2 class="engine-title">Engine Room</h2>
+    <p class="engine-tip">Auto-analyzes after every move. Hover candidates to preview on board.</p>
+
+    {#if store.engineCandidates}
+      <div class="engine-scroll">
+        <MoveComparison
+          candidates={store.engineCandidates.candidates}
+          fen={store.previewFen ?? store.fen}
+          selectable={true}
+          onSelect={(move) => store.playCandidateMove(move)}
+          onHover={(move) => store.hoverPreviewMove(move)}
+          onHoverEnd={() => store.revertToAutoPreview()}
+        />
+      </div>
+    {/if}
+
+    {#if store.engineThinking}
+      <div class="thinking-state">
+        <div class="spinner"></div>
+        <p class="thinking-text">Engine analyzing...</p>
+        <p class="thinking-subtext">Running 3 search presets</p>
+      </div>
+    {/if}
+
+    {#if !store.engineCandidates && !store.engineThinking}
+      <div class="empty-state">
+        <p class="empty-title">Loading engine...</p>
+        <p class="empty-desc">Stockfish is starting up. Analysis will appear momentarily.</p>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .side-panel {
+    width: 320px;
+    background: #1e1e1e;
+    color: #e0e0e0;
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .nav-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nav-btn {
+    flex: 1;
+    padding: 8px 12px;
+    border: 1px solid #444;
+    background: #2a2a2a;
+    color: #e0e0e0;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.15s;
+  }
+
+  .nav-btn:hover:not(:disabled) {
+    background: #3a3a3a;
+    border-color: #666;
+  }
+
+  .nav-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  .nav-info {
+    font-size: 12px;
+    color: #888;
+    min-width: 40px;
+    text-align: center;
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .section h3 {
+    margin: 0;
+    font-size: 13px;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .divider {
+    height: 1px;
+    background: #333;
+  }
+
+  .toggle-group {
+    display: flex;
+    gap: 0;
+  }
+
+  .toggle-group.full {
+    width: 100%;
+  }
+
+  .toggle-group button {
+    flex: 1;
+    padding: 8px 12px;
+    border: 1px solid #444;
+    background: #2a2a2a;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.15s;
+  }
+
+  .toggle-group button:first-child {
+    border-radius: 4px 0 0 4px;
+  }
+
+  .toggle-group button:last-child {
+    border-radius: 0 4px 4px 0;
+  }
+
+  .toggle-group button.active {
+    background: #4a9;
+    color: #fff;
+    border-color: #4a9;
+  }
+
+  .toggle-group button:hover:not(.active) {
+    background: #3a3a3a;
+  }
+
+  .piece-palette {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+  }
+
+  .piece-palette.dimmed .piece-btn:not(.edit-toggle) {
+    opacity: 0.3;
+  }
+
+  .piece-btn {
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #555;
+    background: #2a2a2a;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+    padding: 4px;
+    color: #e0e0e0;
+  }
+
+  .piece-btn svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .piece-btn:hover:not(:disabled) {
+    background: #3a3a3a;
+    border-color: #888;
+  }
+
+  .piece-btn.active {
+    border-color: #4a9;
+    background: #3a5a4a;
+    box-shadow: 0 0 8px rgba(68, 170, 153, 0.4);
+  }
+
+  .piece-btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .piece-btn.eraser {
+    color: #888;
+  }
+
+  .piece-btn.eraser svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .piece-btn.edit-toggle {
+    opacity: 1;
+    border-color: #aaa;
+    background: #3a3a3a;
+    color: #e0e0e0;
+  }
+
+  .piece-btn.edit-toggle.active {
+    background: #f90;
+    border-color: #f90;
+    color: #1a1a1a;
+  }
+
+  .hint {
+    font-size: 12px;
+    color: #777;
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .fen-input-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .fen-input-row input {
+    flex: 1;
+    padding: 8px 10px;
+    border: 1px solid #444;
+    border-radius: 4px;
+    background: #2a2a2a;
+    color: #e0e0e0;
+    font-size: 12px;
+    font-family: monospace;
+    outline: none;
+  }
+
+  .fen-input-row input:focus {
+    border-color: #4a9;
+  }
+
+  .fen-input-row input.fen-error {
+    border-color: #e44;
+  }
+
+  .fen-input-row button {
+    padding: 8px 14px;
+    border: 1px solid #4a9;
+    background: #4a9;
+    color: #fff;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  .error-msg {
+    color: #e44;
+    font-size: 12px;
+    margin: 0;
+  }
+
+  .current-fen {
+    font-size: 11px;
+    color: #666;
+    font-family: monospace;
+    word-break: break-all;
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .engine-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .engine-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #f90;
+    letter-spacing: 0.3px;
+  }
+
+  .engine-tip {
+    font-size: 11px;
+    color: #666;
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .engine-scroll {
+    max-height: 420px;
+    overflow-y: auto;
+  }
+
+  .thinking-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 24px 10px;
+    border: 1px solid #333;
+    border-radius: 8px;
+    background: rgba(255, 153, 0, 0.04);
+  }
+
+  .spinner {
+    width: 24px;
+    height: 24px;
+    border: 3px solid #333;
+    border-top-color: #f90;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .thinking-text {
+    font-size: 13px;
+    color: #f90;
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .thinking-subtext {
+    font-size: 11px;
+    color: #888;
+    margin: 0;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 20px 10px;
+    border: 1px dashed #333;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .empty-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #888;
+    margin: 0 0 6px;
+  }
+
+  .empty-desc {
+    font-size: 12px;
+    color: #666;
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .actions button {
+    padding: 10px 8px;
+    border: 1px solid #444;
+    background: #2a2a2a;
+    color: #e0e0e0;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.15s;
+    text-align: center;
+  }
+
+  .actions button:hover:not(:disabled) {
+    background: #3a3a3a;
+    border-color: #666;
+  }
+
+  .actions button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .actions button.secondary {
+    border-color: #666;
+  }
+</style>
+
+### src/lib/components/ChessBoard.svelte
+<script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
+  import type { GameStore } from '$lib/stores/gameStore.svelte';
+  import ChessPiece from './ChessPiece.svelte';
+  import type { Square, Color, PieceSymbol } from 'chess.js';
+  import { Chess } from 'chess.js';
+  import { getLegalMoves, placePiece, movePiece } from '$lib/utils/chess';
+
+  interface Props {
+    store: GameStore;
+  }
+
+  let { store }: Props = $props();
+
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+  function getOrderedRanks(): string[] {
+    return store.boardFlipped ? [...ranks].reverse() : ranks;
+  }
+
+  function getOrderedFiles(): string[] {
+    return store.boardFlipped ? [...files].reverse() : files;
+  }
+
+  function isLight(file: string, rank: string): boolean {
+    const fi = file.charCodeAt(0) - 97;
+    const ri = parseInt(rank);
+    return (fi + ri) % 2 === 0;
+  }
+
+  function isSelected(square: Square): boolean {
+    return store.selectedSquare === square;
+  }
+
+  function isLegalMove(square: Square): boolean {
+    return store.legalMoves.includes(square);
+  }
+
+  function isLastMoveSquare(square: Square): boolean {
+    if (!store.lastMove) return false;
+    return store.lastMove.from === square || store.lastMove.to === square;
+  }
+
+  function isPreviewSquare(square: Square): boolean {
+    if (!store.previewMove) return false;
+    return store.previewMove.from === square || store.previewMove.to === square;
+  }
+
+  function getPiece(square: Square) {
+    const chess = new Chess(store.fen);
+    return chess.get(square);
+  }
+
+  // --- Drag: fully non-reactive to avoid hangs ---
+  let dragFrom: Square | null = null;
+  let dragColor: Color = 'w';
+  let dragSymbol: PieceSymbol = 'p';
+  let dragMoved = false;
+  let ghostEl: HTMLDivElement | null = null;
+  let dragSrcPieceEl: HTMLElement | null = null;
+  let ghostVisible = $state(false);
+  let dragMovedState = $state(false);
+  const DRAG_THRESHOLD = 8;
+
+  function getSquareFromPoint(x: number, y: number): Square | null {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    const squareEl = (el as HTMLElement).closest('.square');
+    if (!squareEl) return null;
+    const label = squareEl.getAttribute('data-square');
+    return label ? (label as Square) : null;
+  }
+
+  function hideSourcePiece() {
+    if (!dragFrom) return;
+    const sq = document.querySelector(`.square[data-square="${dragFrom}"]`);
+    if (sq) {
+      const pw = sq.querySelector('.piece-wrapper') as HTMLElement | null;
+      if (pw) {
+        pw.style.opacity = '0';
+        pw.style.pointerEvents = 'none';
+        dragSrcPieceEl = pw;
+      }
+    }
+  }
+
+  function showSourcePiece() {
+    if (dragSrcPieceEl) {
+      dragSrcPieceEl.style.opacity = '';
+      dragSrcPieceEl.style.pointerEvents = '';
+      dragSrcPieceEl = null;
+    }
+  }
+
+  function updateGhostPos(x: number, y: number) {
+    if (ghostEl) {
+      ghostEl.style.left = `${x}px`;
+      ghostEl.style.top = `${y}px`;
+    }
+  }
+
+  function handlePieceMouseDown(e: MouseEvent, square: Square) {
+    if (store.previewFen) {
+      store.clearPreview();
+    }
+
+    const piece = getPiece(square);
+    if (!piece) return;
+
+    if (store.editMode) {
+      // edit mode: allow dragging any piece
+    } else {
+      // play mode: only drag pieces of the current turn
+      if (piece.color !== store.turn) return;
+      const moves = getLegalMoves(store.fen, square);
+      if (moves.length === 0) return;
+    }
+
+    e.stopPropagation();
+    e.preventDefault();
+
+    dragFrom = square;
+    dragColor = piece.color;
+    dragSymbol = piece.type;
+    dragMoved = false;
+
+    if (!store.editMode) {
+      const moves = getLegalMoves(store.fen, square);
+      store.legalMoves = moves;
+      store.selectedSquare = square;
+    }
+  }
+
+  function handleSquareClick(square: Square) {
+    if (dragMovedState) return;
+    if (store.editPiece) {
+      store.selectSquare(square);
+    } else {
+      store.selectSquare(square);
+    }
+  }
+
+  function handleRightClick(e: MouseEvent, square: Square) {
+    e.preventDefault();
+    store.clearSquare(square);
+  }
+
+  let cleanupHandlers: (() => void) | undefined;
+
+  onMount(() => {
+    const onMove = (e: MouseEvent) => {
+      if (dragFrom === null) return;
+      if (!dragMoved && Math.abs(e.movementX) + Math.abs(e.movementY) > DRAG_THRESHOLD) {
+        dragMoved = true;
+        dragMovedState = true;
+        ghostVisible = true;
+        hideSourcePiece();
+      }
+      if (dragMoved) {
+        updateGhostPos(e.clientX, e.clientY);
+      }
+    };
+
+    const onUp = (e: MouseEvent) => {
+      if (dragFrom === null) return;
+      const from = dragFrom;
+      const color = dragColor;
+      const symbol = dragSymbol;
+      const moved = dragMoved;
+
+      if (moved) {
+        const targetSquare = getSquareFromPoint(e.clientX, e.clientY);
+
+        if (store.editMode) {
+          if (targetSquare && targetSquare !== from) {
+            store.editHistory = [...store.editHistory, store.fen];
+            store.fen = movePiece(store.fen, from, targetSquare, { color, symbol });
+          }
+        } else {
+          if (targetSquare && store.legalMoves.includes(targetSquare) && targetSquare !== from) {
+            store.selectSquare(targetSquare);
+          }
+          store.selectedSquare = null;
+          store.legalMoves = [];
+        }
+      }
+
+      showSourcePiece();
+      dragFrom = null;
+      dragMoved = false;
+      dragMovedState = false;
+      ghostVisible = false;
+      if (ghostEl) {
+        ghostEl.style.left = '-999px';
+        ghostEl.style.top = '-999px';
+      }
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    cleanupHandlers = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+  });
+
+  onDestroy(() => {
+    cleanupHandlers?.();
+  });
+</script>
+
+  <div class="board-container" onmouseenter={() => store.clearPreview()}>
+    <div class="board" role="grid" aria-label="Chess board">
+      {#each getOrderedRanks() as rank (rank)}
+        <div class="rank-label">{rank}</div>
+        {#each getOrderedFiles() as file (file)}
+          {@const square = `${file}${rank}` as Square}
+          {@const piece = getPiece(square)}
+          <div
+            class="square"
+            class:light={isLight(file, rank)}
+            class:dark={!isLight(file, rank)}
+            class:selected={isSelected(square)}
+            class:last-move={isLastMoveSquare(square)}
+            class:preview={isPreviewSquare(square)}
+            class:legal-move={isLegalMove(square)}
+            class:setup={!!store.editPiece}
+            class:check={store.isCheck && piece?.type === 'k' && piece?.color === store.turn}
+            data-square={square}
+            role="gridcell"
+            tabindex="0"
+            aria-label="{square}{piece ? ` ${piece.color === 'w' ? 'white' : 'black'} ${piece.type}` : ''}"
+            onmousedown={() => handleSquareClick(square)}
+            oncontextmenu={(e) => handleRightClick(e, square)}
+          >
+            {#if isLegalMove(square) && !piece}
+              <div class="legal-dot"></div>
+            {:else if isLegalMove(square) && piece}
+              <div class="legal-ring"></div>
+            {/if}
+            {#if piece}
+              <div
+                class="piece-wrapper"
+                onmousedown={(e) => handlePieceMouseDown(e, square)}
+              >
+                {#key piece.color + piece.type}
+                  <ChessPiece color={piece.color} symbol={piece.type} />
+                {/key}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      {/each}
+      <div class="file-labels">
+        {#each getOrderedFiles() as file (file)}
+          <span class="file-label">{file}</span>
+        {/each}
+      </div>
+    </div>
+
+  {#if ghostVisible}
+    <div
+      class="drag-ghost"
+      bind:this={ghostEl}
+      style="left:-999px;top:-999px;"
+    >
+      <ChessPiece color={dragColor} symbol={dragSymbol} />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .board-container {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 4px;
+    position: relative;
+  }
+
+  .board {
+    --sq: min(120px, calc((100vh - 96px) / 8));
+    display: grid;
+    grid-template-columns: 24px repeat(8, var(--sq));
+    grid-template-rows: repeat(8, var(--sq)) 24px;
+    border: 3px solid #1a1a1a;
+    border-radius: 4px;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .rank-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    font-size: 13px;
+    color: #aaa;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .file-labels {
+    grid-column: 2 / -1;
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+  }
+
+  .file-label {
+    font-size: 13px;
+    color: #aaa;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .square {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.12s;
+  }
+
+  .square.light {
+    background-color: #eeeed2;
+  }
+
+  .square.dark {
+    background-color: #769656;
+  }
+
+  .square:hover {
+    filter: brightness(1.1);
+  }
+
+  .square.selected {
+    background-color: #f6f669 !important;
+  }
+
+  .square.last-move {
+    background-color: #cdd26a !important;
+  }
+
+  .square.preview {
+    background-color: #5b8def !important;
+    box-shadow: inset 0 0 0 2px rgba(91, 141, 239, 0.6);
+  }
+
+  .square.selected.last-move {
+    background-color: #f6f669 !important;
+  }
+
+  .square.setup {
+    cursor: crosshair;
+  }
+
+  .square.check {
+    background: radial-gradient(ellipse at center, #ff0000 0%, #cc0000 40%, transparent 70%) !important;
+  }
+
+  .piece-wrapper {
+    width: 90%;
+    height: 90%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    cursor: grab;
+  }
+
+  .piece-wrapper:active {
+    cursor: grabbing;
+  }
+
+  .drag-ghost {
+    position: fixed;
+    width: var(--sq, 100px);
+    height: var(--sq, 100px);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 9999;
+    filter: drop-shadow(0 4px 8px rgba(0,0,0,0.5));
+    opacity: 0.9;
+  }
+
+  .legal-dot {
+    width: 28%;
+    height: 28%;
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 50%;
+    position: absolute;
+  }
+
+  .legal-ring {
+    width: 88%;
+    height: 88%;
+    border: 4px solid rgba(0, 0, 0, 0.22);
+    border-radius: 50%;
+    position: absolute;
+    box-sizing: border-box;
+  }
+</style>
+
+### src/lib/engine/engineAnalyzer.ts
+import { Chess, type Square } from 'chess.js';
+
+export interface CandidateMove {
+  move: string;
+  score: number;
+  scoreType: 'cp' | 'mate';
+  pv: string[];
+  depth: number;
+  multipv: number;
+  source: string;
+}
+
+export interface AnalysisResult {
+  candidates: CandidateMove[];
+  topMove: string;
+  searchTimeMs: number;
+}
+
+interface TuningPreset {
+  multiPV: number;
+  searchTimeMs: number;
+  slowMover: number;
+  moveOverhead: number;
+  label: string;
+}
+
+const PRESETS: TuningPreset[] = [
+  { multiPV: 1, searchTimeMs: 300, slowMover: 100, moveOverhead: 0, label: 'Objective' },
+  { multiPV: 10, searchTimeMs: 600, slowMover: 500, moveOverhead: 50, label: 'Tactical' },
+  { multiPV: 5, searchTimeMs: 300, slowMover: 200, moveOverhead: 50, label: 'Balanced' },
+];
+
+const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+let worker: Worker | null = null;
+let workerReady = false;
+let initPromise: Promise<void> | null = null;
+let lastMultiPV = 0;
+let lastSlowMover = 0;
+let lastMoveOverhead = -1;
+
+function createWorker(): Worker {
+  return new Worker('/engine/stockfish.js');
+}
+
+async function ensureWorker(): Promise<void> {
+  if (workerReady && worker) return;
+  if (initPromise) return initPromise;
+
+  initPromise = new Promise<void>((resolve) => {
+    try {
+      worker = createWorker();
+      workerReady = false;
+
+      worker.onmessage = (e: MessageEvent) => {
+        const line = typeof e.data === 'string' ? e.data : String(e.data);
+        if (line === 'uciok' || line.includes('uciok')) {
+          worker!.postMessage('isready');
+          return;
+        }
+        if (line === 'readyok' || line.includes('readyok')) {
+          workerReady = true;
+          resolve();
+        }
+      };
+
+      worker.postMessage('uci');
+    } catch (e) {
+      console.error('[Engine] Worker creation failed:', e);
+      resolve();
+    }
+  });
+
+  return initPromise;
+}
+
+interface InfoLineData {
+  multipv: number;
+  move: string;
+  score: number;
+  scoreType: 'cp' | 'mate';
+  pv: string[];
+  depth: number;
+}
+
+function parseInfoLine(line: string): InfoLineData | null {
+  if (!line.startsWith('info') || !line.includes('multipv')) return null;
+
+  const parts = line.split(' ');
+  const result: Partial<InfoLineData> = {};
+
+  const depthIdx = parts.indexOf('depth');
+  if (depthIdx >= 0 && parts[depthIdx + 1]) result.depth = parseInt(parts[depthIdx + 1]);
+
+  const multipvIdx = parts.indexOf('multipv');
+  if (multipvIdx >= 0 && parts[multipvIdx + 1]) result.multipv = parseInt(parts[multipvIdx + 1]);
+
+  const scoreIdx = parts.indexOf('score');
+  if (scoreIdx >= 0) {
+    const scoreType = parts[scoreIdx + 1];
+    const scoreVal = parseInt(parts[scoreIdx + 2]);
+    if (scoreType === 'cp' && !isNaN(scoreVal)) {
+      result.score = scoreVal;
+      result.scoreType = 'cp';
+    } else if (scoreType === 'mate' && !isNaN(scoreVal)) {
+      result.score = scoreVal;
+      result.scoreType = 'mate';
+    }
+  }
+
+  const pvIdx = parts.indexOf('pv');
+  if (pvIdx >= 0) {
+    result.pv = parts.slice(pvIdx + 1);
+    result.move = result.pv[0] || '';
+  }
+
+  if (result.multipv === undefined || result.move === undefined) return null;
+
+  return {
+    multipv: result.multipv!,
+    move: result.move!,
+    score: result.score ?? 0,
+    scoreType: result.scoreType ?? 'cp',
+    pv: result.pv ?? [],
+    depth: result.depth ?? 0,
+  };
+}
+
+async function runPresetSearch(
+  fen: string,
+  preset: TuningPreset,
+): Promise<InfoLineData[]> {
+  await ensureWorker();
+  if (!workerReady || !worker) return [];
+
+  const results: Map<number, InfoLineData> = new Map();
+
+  if (lastMultiPV !== preset.multiPV) {
+    worker.postMessage(`setoption name MultiPV value ${preset.multiPV}`);
+    lastMultiPV = preset.multiPV;
+  }
+  if (lastSlowMover !== preset.slowMover) {
+    worker.postMessage(`setoption name Slow Mover value ${preset.slowMover}`);
+    lastSlowMover = preset.slowMover;
+  }
+  if (lastMoveOverhead !== preset.moveOverhead) {
+    worker.postMessage(`setoption name Move Overhead value ${preset.moveOverhead}`);
+    lastMoveOverhead = preset.moveOverhead;
+  }
+
+  await new Promise<void>((resolve) => {
+    const onMessage = (e: MessageEvent) => {
+      const line = typeof e.data === 'string' ? e.data : String(e.data);
+
+      if (line.startsWith('bestmove')) {
+        worker!.removeEventListener('message', onMessage);
+        resolve();
+        return;
+      }
+
+      const parsed = parseInfoLine(line);
+      if (parsed) {
+        const existing = results.get(parsed.multipv);
+        if (!existing || parsed.depth >= existing.depth) {
+          results.set(parsed.multipv, parsed);
+        }
+      }
+    };
+
+    worker!.addEventListener('message', onMessage);
+    worker!.postMessage(`position fen ${fen}`);
+    worker!.postMessage(`go movetime ${preset.searchTimeMs}`);
+  });
+
+  return Array.from(results.values()).sort((a, b) => a.multipv - b.multipv);
+}
+
+function isTradeMove(fen: string, move: string): boolean {
+  const chess = new Chess(fen);
+  try {
+    const result = chess.move({ from: move.slice(0, 2) as Square, to: move.slice(2, 4) as Square });
+    if (!result || !result.captured) return false;
+    const attackerValue = PIECE_VALUES[result.piece] ?? 0;
+    const capturedValue = PIECE_VALUES[result.captured] ?? 0;
+    return capturedValue >= attackerValue - 1;
+  } catch {
+    return false;
+  }
+}
+
+function isQueenTrade(fen: string, move: string): boolean {
+  const chess = new Chess(fen);
+  try {
+    const result = chess.move({ from: move.slice(0, 2) as Square, to: move.slice(2, 4) as Square });
+    if (!result) return false;
+    return result.piece === 'q' || result.captured === 'q';
+  } catch {
+    return false;
+  }
+}
+
+function preservesPawnTension(fen: string, move: string): boolean {
+  const chess = new Chess(fen);
+  try {
+    const from = move.slice(0, 2) as Square;
+    const to = move.slice(2, 4) as Square;
+    const piece = chess.get(from);
+    if (piece?.type !== 'p') return false;
+    const toFile = to.charCodeAt(0) - 97;
+    const adjacentFiles = [toFile - 1, toFile + 1];
+    const targetRank = 8 - (parseInt(to[1]) - 1);
+    for (const af of adjacentFiles) {
+      if (af < 0 || af > 7) continue;
+      const adjSquare = `${String.fromCharCode(97 + af)}${targetRank}` as Square;
+      const adjPiece = chess.get(adjSquare);
+      if (adjPiece && adjPiece.type === 'p' && adjPiece.color !== piece.color) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function createsAttack(fen: string, move: string): boolean {
+  const chess = new Chess(fen);
+  try {
+    const beforeMoves = chess.moves();
+    chess.move({ from: move.slice(0, 2) as Square, to: move.slice(2, 4) as Square });
+    const afterMoves = chess.moves({ verbose: true });
+    const attacksBefore = beforeMoves.length;
+    const capturesAfter = afterMoves.filter(m => m.captured).length;
+    return capturesAfter > attacksBefore * 0.15;
+  } catch {
+    return false;
+  }
+}
+
+export function computeMoveTags(fen: string, move: string): string[] {
+  const tags: string[] = [];
+  try {
+    const chess = new Chess(fen);
+    const from = move.slice(0, 2);
+    const to = move.slice(2, 4);
+    const piece = chess.get(from as any);
+    if (!piece) return tags;
+
+    const toFile = to.charCodeAt(0) - 97;
+    const targetRank = 8 - (parseInt(to[1]) - 1);
+    for (const af of [toFile - 1, toFile + 1]) {
+      if (af < 0 || af > 7) continue;
+      const adjSquare = `${String.fromCharCode(97 + af)}${targetRank}`;
+      const adjPiece = chess.get(adjSquare as any);
+      if (adjPiece && adjPiece.type === 'p' && adjPiece.color !== piece.color) {
+        tags.push('pawn tension');
+        break;
+      }
+    }
+
+    const beforeMoves = chess.moves();
+    chess.move({ from: from as any, to: to as any });
+    const afterCaptures = chess.moves({ verbose: true }).filter(m => m.captured).length;
+    if (afterCaptures >= 2 && afterCaptures > beforeMoves.length * 0.1) tags.push('creates attacks');
+
+    const result = new Chess(fen).move({ from: from as any, to: to as any });
+    if (result?.captured) tags.push('capture');
+    if (isQueenTrade(fen, move)) tags.push('queen trade');
+    else if (isTradeMove(fen, move)) tags.push('trade');
+  } catch { /* ignore */ }
+  return tags;
+}
+
+export async function analyzeCandidates(fen: string): Promise<AnalysisResult> {
+  const allResults: InfoLineData[] = [];
+  let totalSearchTime = 0;
+
+  for (const preset of PRESETS) {
+    const results = await runPresetSearch(fen, preset);
+    for (const r of results) {
+      allResults.push(r);
+    }
+    totalSearchTime += preset.searchTimeMs;
+  }
+
+  const moveMap = new Map<string, {
+    move: string;
+    scores: number[];
+    pvs: string[][];
+    sources: string[];
+    depths: number[];
+  }>();
+
+  for (const r of allResults) {
+    const entry = moveMap.get(r.move);
+    if (entry) {
+      entry.scores.push(r.score);
+      entry.pvs.push(r.pv);
+      entry.depths.push(r.depth);
+    } else {
+      const preset = PRESETS.find(p => p.multiPV >= r.multipv) ?? PRESETS[2];
+      moveMap.set(r.move, {
+        move: r.move,
+        scores: [r.score],
+        pvs: [r.pv],
+        sources: [preset.label],
+        depths: [r.depth],
+      });
+    }
+  }
+
+  const aggregated: CandidateMove[] = Array.from(moveMap.values()).map(entry => {
+    const avgScore = entry.scores.reduce((a, b) => a + b, 0) / entry.scores.length;
+    const maxDepth = Math.max(...entry.depths);
+    const freqBonus = entry.sources.length * 15;
+    const compositeScore = avgScore + freqBonus;
+    const bestPv = entry.pvs.reduce((best, pv) => pv.length > best.length ? pv : best, []);
+
+    return {
+      move: entry.move,
+      score: Math.round(compositeScore),
+      scoreType: 'cp' as const,
+      pv: bestPv,
+      depth: maxDepth,
+      multipv: 0,
+      source: entry.sources.join(', '),
+    };
+  });
+
+  aggregated.sort((a, b) => b.score - a.score);
+
+  return {
+    candidates: aggregated.slice(0, 10),
+    topMove: aggregated.length > 0 ? aggregated[0].move : '',
+    searchTimeMs: totalSearchTime,
+  };
+}
+
+export function terminateWorker(): void {
+  if (worker) {
+    worker.terminate();
+    worker = null;
+    workerReady = false;
+    initPromise = null;
+    lastMultiPV = 0;
+    lastSlowMover = 0;
+    lastMoveOverhead = -1;
+  }
+}
+
+export { PRESETS };
+
+### src/routes/+page.svelte
+<script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
+  import ChessBoard from '$lib/components/ChessBoard.svelte';
+  import SidePanel from '$lib/components/SidePanel.svelte';
+  import { GameStore } from '$lib/stores/gameStore.svelte';
+
+  const game = new GameStore();
+
+  let keyHandler: ((e: KeyboardEvent) => void) | undefined;
+
+  onMount(() => {
+    keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        game.goBack();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        game.goForward();
+      }
+    };
+    document.addEventListener('keydown', keyHandler);
+  });
+
+  onDestroy(() => {
+    if (keyHandler) {
+      document.removeEventListener('keydown', keyHandler);
+    }
+  });
+</script>
+
+<div class="app">
+  <div class="ad-area">
+    <div class="ad-placeholder">Ad Space</div>
+  </div>
+  <div class="board-area">
+    <ChessBoard store={game} />
+  </div>
+  <div class="panel-area">
+    <SidePanel store={game} />
+  </div>
+  <div class="ad-area">
+    <div class="ad-placeholder">Ad Space</div>
+  </div>
+</div>
+
+<style>
+  :global(body) {
+    margin: 0;
+    padding: 0;
+    background: #121212;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overflow-x: hidden;
+  }
+
+  .app {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 20px;
+    padding: 16px 16px 16px 16px;
+    min-height: 100vh;
+    box-sizing: border-box;
+  }
+
+  .ad-area {
+    flex-shrink: 0;
+    width: 160px;
+    padding-top: 0;
+  }
+
+  .ad-placeholder {
+    position: sticky;
+    top: 16px;
+    height: 600px;
+    background: #1a1a1a;
+    border: 1px dashed #333;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #444;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+
+  .board-area {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  .panel-area {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  :global(.side-panel) {
+    flex: 1;
+  }
+
+  @media (max-width: 1400px) {
+    .ad-area {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1000px) {
+    .app {
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+    }
+
+    .board-area {
+      flex: unset;
+      width: 100%;
+      max-width: 560px;
+    }
+
+    .panel-area {
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .ad-area {
+      display: none;
+    }
+  }
+</style>
+

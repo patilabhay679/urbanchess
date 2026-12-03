@@ -1,0 +1,17 @@
+{
+  "name": "urbanchess-tests",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:visual": "playwright test tests/visual/",
+    "test:visual:headed": "playwright test tests/visual/ --headed",
+    "test:interaction": "playwright test tests/interaction/",
+    "test:interaction:headed": "playwright test tests/interaction/ --headed",
+    "test:scratch": "playwright test tests/scratch/"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}

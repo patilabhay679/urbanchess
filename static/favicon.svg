@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Background -->
+  <rect width="32" height="32" fill="#1a1a1a"/>
+  
+  <!-- Chess King Symbol -->
+  <g transform="translate(16, 16)">
+    <!-- Crown -->
+    <path d="M-6,-8 L-8,-4 L-4,-4 L-6,0 L-2,0 L0,-6 L2,0 L6,0 L4,-4 L8,-4 L6,-8 Z" 
+          fill="#e6b800" stroke="#ffd700" stroke-width="0.5"/>
+    
+    <!-- Cross on top -->
+    <rect x="-1" y="-11" width="2" height="4" fill="#ffd700"/>
+    <rect x="-2" y="-10" width="4" height="2" fill="#ffd700"/>
+    
+    <!-- Base -->
+    <ellipse cx="0" cy="6" rx="8" ry="3" fill="#e6b800" stroke="#ffd700" stroke-width="0.5"/>
+    <rect x="-6" y="2" width="12" height="4" fill="#e6b800" stroke="#ffd700" stroke-width="0.5"/>
+  </g>
+</svg>
